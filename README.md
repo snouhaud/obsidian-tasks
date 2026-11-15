@@ -50,8 +50,21 @@ Both are free in Omarchy's default bindings (`SUPER + T` and
 
 ## Settings
 
-In the widget's entry in `~/.config/omarchy/shell.json` (the shell reloads it
-on save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
+The cog in the popup (or `s` in the list) opens a settings screen:
+
+- **Notes read**: pick notes and folders from a searchable list of the
+  vault, each with its number of open tasks. Empty: the whole vault.
+- **Tasks global filter**: on or off.
+- **Note for new tasks**: picked from the vault's notes.
+- **Display**: the count in the bar, and how often the vault is reread.
+- **Vault**: a folder, or empty for the vault Obsidian last had open.
+
+Each change is saved at once to the widget's entry in
+`~/.config/omarchy/shell.json`, through `omarchy bar set`. Open the screen
+directly with `omarchy-shell io.github.snouhaud.tasks openSettings`.
+
+The same keys can be edited by hand in `shell.json` (the shell reloads it on
+save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
 
 | Key               | Default      | Meaning                                                               |
 |-------------------|--------------|-----------------------------------------------------------------------|
@@ -85,6 +98,7 @@ on save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
 | `a` or `n`            | Add a task                                             |
 | `/` or `f`            | Filter                                                 |
 | `d`                   | Show / hide done tasks                                 |
+| `s` or `,`            | Settings                                               |
 | `r`                   | Refresh                                                |
 | Esc                   | Clear the filter, then close                           |
 
@@ -108,6 +122,7 @@ From a script:
 omarchy-shell io.github.snouhaud.tasks add "Call Paul @tomorrow !!"
 omarchy-shell io.github.snouhaud.tasks count     # "<due>\t<open>"
 omarchy-shell io.github.snouhaud.tasks refresh
+omarchy-shell io.github.snouhaud.tasks openSettings
 ```
 
 ## How it works
