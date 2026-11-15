@@ -10,8 +10,8 @@ It reads and writes plain Markdown in your vault, in the emoji format of the
 settings when the vault has them: global filter, custom statuses, done and
 cancelled dates.
 
-- **In the bar**: the number of tasks overdue or due today; the alert color
-  when something is overdue.
+- **In the bar**: the number of tasks overdue or due today, in the bar's
+  color like the other widgets.
 - **Popup**: open tasks grouped into *Overdue*, *Today*, *Upcoming* and
   *No date*, sorted by date then priority. In-progress tasks are highlighted,
   repeating ones marked. Done and cancelled tasks on demand.

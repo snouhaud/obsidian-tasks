@@ -281,8 +281,8 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.barCount > 0 ? root.glyphList + " " + Commons.I18n.formatNumber(root.barCount) : root.glyphList
-    foreground: root.hasProblem || root.counts.overdue > 0 ? root.urgent
-      : root.barCount > 0 ? root.barForeground : Qt.darker(root.barForeground, 1.25)
+    // The bar's own color, like the other widgets: overdue tasks are shown in
+    // the popup, not by recoloring the bar (themes often render "urgent" dim).
     tooltipText: root.counts.overdue + root.counts.today > 0
       ? strings.tn("bar.tooltipDue", root.counts.overdue + root.counts.today).arg(Commons.I18n.formatNumber(root.counts.overdue + root.counts.today))
       : strings.t("bar.tooltip")
