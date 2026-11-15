@@ -293,6 +293,7 @@ Panel {
   function openSettings() {
     menuTask = null
     settingsMode = true
+    if (!svc.notesLoaded) svc.listNotes()
     if (panelFlick) panelFlick.contentY = 0
     Qt.callLater(function() { if (content) content.focusSettings() })
   }

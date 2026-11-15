@@ -95,8 +95,6 @@ FocusScope {
   implicitHeight: column.implicitHeight
   Keys.onEscapePressed: page.back()
 
-  // The notes are listed the first time the screen shows, not at startup.
-  onVisibleChanged: if (visible && svc && !svc.notesLoaded) svc.listNotes()
 
   Column {
     id: column
