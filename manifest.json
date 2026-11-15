@@ -24,7 +24,8 @@
       "inboxNote": "Inbox.md",
       "useGlobalFilter": true,
       "refreshMinutes": 5,
-      "barShows": "Due"
+      "barShows": "Task",
+      "barTextLength": 30
     },
     "schema": [
       {
@@ -67,10 +68,20 @@
       {
         "key": "barShows",
         "type": "enum",
-        "label": "Count shown in the bar",
-        "options": ["Due", "Open", "Icon"],
-        "defaultValue": "Due",
-        "description": "Due: overdue and today. Open: every open task. Icon: no count."
+        "label": "Shown in the bar",
+        "options": ["Task", "Due", "Open", "Icon"],
+        "defaultValue": "Task",
+        "description": "Task: the most urgent task overdue or due today, then +N. Due: count overdue and today. Open: count every open task. Icon: no text."
+      },
+      {
+        "key": "barTextLength",
+        "type": "integer",
+        "label": "Task text length in the bar",
+        "min": 10,
+        "max": 120,
+        "step": 1,
+        "defaultValue": 30,
+        "description": "Longer task names are cut with an ellipsis."
       }
     ]
   }

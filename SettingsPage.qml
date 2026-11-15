@@ -266,12 +266,33 @@ FocusScope {
       foreground: page.foreground
       fontFamily: page.fontFamily
       options: [
+        { value: "Task", label: strings.t("settings.barTask") },
         { value: "Due", label: strings.t("settings.barDue") },
         { value: "Open", label: strings.t("settings.barOpen") },
         { value: "Icon", label: strings.t("settings.barIcon") }
       ]
-      value: String(svc.setting("barShows", "Due"))
+      value: String(svc.setting("barShows", "Task"))
       onChanged: function(v) { svc.saveSetting("barShows", v) }
+    }
+
+    Text {
+      textFormat: Text.PlainText
+      visible: String(svc.setting("barShows", "Task")) === "Task"
+      text: strings.t("settings.barLength")
+      color: page.dim
+      font.family: page.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    ButtonGroup {
+      visible: String(svc.setting("barShows", "Task")) === "Task"
+      focusable: true
+      foreground: page.foreground
+      fontFamily: page.fontFamily
+      options: [20, 30, 45, 60].map(function(n) {
+        return { value: String(n), label: strings.t("settings.chars").arg(Commons.I18n.formatNumber(n)) }
+      })
+      value: String(svc.intSetting("barTextLength", 30, 10, 120))
+      onChanged: function(v) { svc.saveSetting("barTextLength", parseInt(v, 10)) }
     }
 
     Text {

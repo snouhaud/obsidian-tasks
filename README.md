@@ -10,8 +10,9 @@ It reads and writes plain Markdown in your vault, in the emoji format of the
 settings when the vault has them: global filter, custom statuses, done and
 cancelled dates.
 
-- **In the bar**: the number of tasks overdue or due today, in the bar's
-  color like the other widgets.
+- **In the bar**: the most urgent task overdue or due today, then `+N` for
+  the others (`Call Paul +2`), cut to a length you choose. Or just a count,
+  or the icon alone. In the bar's color like the other widgets.
 - **Popup**: open tasks grouped into *Overdue*, *Today*, *Upcoming* and
   *No date*, sorted by date then priority. In-progress tasks are highlighted,
   repeating ones marked. Done and cancelled tasks on demand.
@@ -56,7 +57,8 @@ The cog in the popup (or `s` in the list) opens a settings screen:
   vault, each with its number of open tasks. Empty: the whole vault.
 - **Tasks global filter**: on or off.
 - **Note for new tasks**: picked from the vault's notes.
-- **Display**: the count in the bar, and how often the vault is reread.
+- **Display**: what the bar shows (due task, count or icon), the length of
+  the task text, and how often the vault is reread.
 - **Vault**: a folder, or empty for the vault Obsidian last had open.
 
 Each change is saved at once to the widget's entry in
@@ -73,7 +75,8 @@ save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
 | `inboxNote`       | `"Inbox.md"` | Where new tasks go, relative to the vault. Created on the first add    |
 | `useGlobalFilter` | `true`       | Only lines carrying the Tasks global filter (e.g. `#task`), if one is set |
 | `refreshMinutes`  | `5`          | How often the bar count is refreshed                                   |
-| `barShows`        | `"Due"`      | `Due` (overdue + today), `Open` (all open tasks) or `Icon`             |
+| `barShows`        | `"Task"`     | `Task` (the most urgent due task, then `+N`), `Due` (count overdue + today), `Open` (count all open tasks) or `Icon` |
+| `barTextLength`   | `30`         | Longest task text in the bar, in characters (10 to 120)                |
 
 ```json
 { "id": "io.github.snouhaud.tasks", "paths": "Work/, Inbox.md", "inboxNote": "Inbox.md" }

@@ -63,7 +63,7 @@
   "settings.created": "créée au premier ajout",
   "settings.inboxHint": "Les tâches ajoutées depuis Omarchy sont écrites à la fin de cette note.",
   "settings.display": "Affichage",
-  "settings.barShows": "Nombre affiché dans la barre",
+  "settings.barShows": "Barre",
   "settings.barDue": "Dues",
   "settings.barOpen": "Ouvertes",
   "settings.barIcon": "Icône seule",
@@ -72,5 +72,8 @@
   "settings.vaultNone": "Dossier du vault",
   "settings.vaultHint": "Vide : le vault ouvert en dernier dans Obsidian.",
   "settings.saveFailed": "Réglage non enregistré : %1",
-  "settings.savedIn": "Enregistré dans ~/.config/omarchy/shell.json."
+  "settings.savedIn": "Enregistré dans ~/.config/omarchy/shell.json.",
+  "settings.barTask": "Tâche due",
+  "settings.barLength": "Longueur du texte dans la barre",
+  "settings.chars": "%1 car."
 }

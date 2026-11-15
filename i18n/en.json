@@ -63,7 +63,7 @@
   "settings.created": "created on first add",
   "settings.inboxHint": "Tasks added from Omarchy are written at the end of this note.",
   "settings.display": "Display",
-  "settings.barShows": "Count shown in the bar",
+  "settings.barShows": "Bar",
   "settings.barDue": "Due",
   "settings.barOpen": "Open",
   "settings.barIcon": "Icon only",
@@ -72,5 +72,8 @@
   "settings.vaultNone": "Vault folder",
   "settings.vaultHint": "Empty: the vault Obsidian last had open.",
   "settings.saveFailed": "Setting not saved: %1",
-  "settings.savedIn": "Saved in ~/.config/omarchy/shell.json."
+  "settings.savedIn": "Saved in ~/.config/omarchy/shell.json.",
+  "settings.barTask": "Due task",
+  "settings.barLength": "Text length in the bar",
+  "settings.chars": "%1 chars"
 }

@@ -38,7 +38,8 @@ Panel {
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
-  readonly property string barShows: String(svc.setting("barShows", "Due"))
+  readonly property string barShows: String(svc.setting("barShows", "Task"))
+  readonly property int barTextLength: svc.intSetting("barTextLength", 30, 10, 120)
 
   // Nerd Font (Material Design) glyphs.
   readonly property string glyphList: String.fromCodePoint(0xF0756)       // format-list-checks
@@ -76,6 +77,31 @@ Panel {
     return true
   }
 
+  // Date, then priority, in-progress first, then by name.
+  function taskOrder(a, b) {
+    var da = dateOf(a) || "9999", db = dateOf(b) || "9999"
+    if (da !== db) return da < db ? -1 : 1
+    if (a.priority !== b.priority) return b.priority - a.priority
+    var pa = a.statusType === "IN_PROGRESS" ? 0 : 1, pb = b.statusType === "IN_PROGRESS" ? 0 : 1
+    if (pa !== pb) return pa - pb
+    return a.description.localeCompare(b.description)
+  }
+
+  // Open tasks overdue or due today, most urgent first; for the bar, so the
+  // popup's filter does not apply.
+  readonly property var dueTasks: {
+    var today = svc.today
+    var out = []
+    if (today === "") return out
+    for (var i = 0; i < svc.tasks.length; i++) {
+      var t = svc.tasks[i]
+      var d = dateOf(t)
+      if (isOpen(t) && d !== "" && d <= today) out.push(t)
+    }
+    out.sort(taskOrder)
+    return out
+  }
+
   readonly property var filterWords: filterText.toLowerCase().split(/\s+/).filter(function(w) { return w !== "" })
 
   // [{ id, title, tasks }] in display order; empty groups are left out.
@@ -92,20 +118,12 @@ Panel {
       else if (d === today) buckets.today.push(t)
       else buckets.upcoming.push(t)
     }
-    function order(a, b) {
-      var da = dateOf(a) || "9999", db = dateOf(b) || "9999"
-      if (da !== db) return da < db ? -1 : 1
-      if (a.priority !== b.priority) return b.priority - a.priority
-      var pa = a.statusType === "IN_PROGRESS" ? 0 : 1, pb = b.statusType === "IN_PROGRESS" ? 0 : 1
-      if (pa !== pb) return pa - pb
-      return a.description.localeCompare(b.description)
-    }
     var out = []
     var ids = ["overdue", "today", "upcoming", "noDate", "done"]
     for (var k = 0; k < ids.length; k++) {
       var list = buckets[ids[k]]
       if (list.length === 0) continue
-      list.sort(ids[k] === "done" ? function(a, b) { return (b.done || b.cancelled) < (a.done || a.cancelled) ? -1 : 1 } : order)
+      list.sort(ids[k] === "done" ? function(a, b) { return (b.done || b.cancelled) < (a.done || a.cancelled) ? -1 : 1 } : taskOrder)
       out.push({ id: ids[k], tasks: list })
     }
     return out
@@ -205,6 +223,30 @@ Panel {
   // ---------------------------------------------------------------- bar
 
   readonly property int barCount: barShows === "Open" ? counts.open : barShows === "Icon" ? 0 : counts.overdue + counts.today
+
+  function shorten(text, max) {
+    var t = String(text || "")
+    return t.length > max ? t.substring(0, max - 1).trim() + "…" : t
+  }
+
+  // "Task" mode: the most urgent due task, then "+N" for the others.
+  readonly property string barLabel: {
+    if (barShows !== "Task") return barCount > 0 ? glyphList + " " + Commons.I18n.formatNumber(barCount) : glyphList
+    if (dueTasks.length === 0) return glyphList
+    var more = dueTasks.length > 1 ? " +" + Commons.I18n.formatNumber(dueTasks.length - 1) : ""
+    return glyphList + " " + shorten(dueTasks[0].description, barTextLength) + more
+  }
+
+  readonly property string barTooltip: {
+    var due = counts.overdue + counts.today
+    if (due === 0) return strings.t("bar.tooltip")
+    var head = strings.tn("bar.tooltipDue", due).arg(Commons.I18n.formatNumber(due))
+    if (barShows !== "Task") return head
+    var lines = [head]
+    for (var i = 0; i < Math.min(5, dueTasks.length); i++) lines.push("• " + shorten(dueTasks[i].description, 80))
+    if (dueTasks.length > 5) lines.push("…")
+    return lines.join("\n")
+  }
   readonly property bool hasProblem: svc.lastError !== ""
 
   // ---------------------------------------------------------------- keyboard
@@ -355,12 +397,10 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.barCount > 0 ? root.glyphList + " " + Commons.I18n.formatNumber(root.barCount) : root.glyphList
+    text: root.barLabel
     // The bar's own color, like the other widgets: overdue tasks are shown in
     // the popup, not by recoloring the bar (themes often render "urgent" dim).
-    tooltipText: root.counts.overdue + root.counts.today > 0
-      ? strings.tn("bar.tooltipDue", root.counts.overdue + root.counts.today).arg(Commons.I18n.formatNumber(root.counts.overdue + root.counts.today))
-      : strings.t("bar.tooltip")
+    tooltipText: root.barTooltip
     onPressed: function(b) {
       if (b === Qt.RightButton) svc.refresh()
       else if (b === Qt.MiddleButton) svc.openInObsidian(null)
