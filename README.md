@@ -41,9 +41,12 @@ Requires only `python3` and `xdg-open`, both present on Omarchy.
 Bind keys in `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER + T", "Tasks", "omarchy-shell io.github.snouhaud.tasks toggle")
-o.bind("SUPER + SHIFT + T", "New task", "omarchy-shell io.github.snouhaud.tasks addPrompt")
+o.bind("SUPER + ALT + T", "Tasks", "omarchy-shell io.github.snouhaud.tasks toggle")
+o.bind("SUPER + SHIFT + ALT + T", "New task", "omarchy-shell io.github.snouhaud.tasks addPrompt")
 ```
+
+Both are free in Omarchy's default bindings (`SUPER + T` and
+`SUPER + SHIFT + T` are taken).
 
 ## Settings
 
