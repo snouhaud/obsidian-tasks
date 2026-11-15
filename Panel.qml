@@ -23,6 +23,14 @@ Panel {
   // Set by the "addPrompt" IPC call: focus the add line once the panel is up.
   property bool wantAdd: false
 
+  // A task's menu (click on the task outside its checkbox): the task, where
+  // the menu sits in the panel, and the lit row for the keyboard.
+  property var menuTask: null
+  property real menuX: 0
+  property real menuY: 0
+  property int menuIndex: 0
+  readonly property var menuItems: menuTask ? taskMenuItems(menuTask) : []
+
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
@@ -237,6 +245,46 @@ Panel {
     if (symbol !== "") svc.setStatus(t, symbol)
   }
 
+  // ---------------------------------------------------------------- task menu
+
+  function taskMenuItems(t) {
+    var items = []
+    if (isOpen(t)) items.push({ label: strings.t("menu.done"), action: "DONE" })
+    else items.push({ label: strings.t("menu.reopen"), action: "TODO" })
+    if (isOpen(t) && t.statusType !== "IN_PROGRESS" && svc.symbolFor("IN_PROGRESS") !== "")
+      items.push({ label: strings.t("menu.inProgress"), action: "IN_PROGRESS" })
+    if (isOpen(t) && svc.symbolFor("CANCELLED") !== "")
+      items.push({ label: strings.t("menu.cancel"), action: "CANCELLED" })
+    items.push({ label: strings.t("openObsidian"), action: "OPEN" })
+    return items
+  }
+
+  function openTaskMenu(task, item, x, y) {
+    if (!task || !content) return
+    var p = item.mapToItem(content, x, y)
+    menuX = p.x
+    menuY = p.y
+    menuIndex = 0
+    menuTask = task
+  }
+
+  function closeTaskMenu() { menuTask = null }
+
+  function moveMenu(dy) {
+    var n = menuItems.length
+    if (n > 0 && dy !== 0) menuIndex = (menuIndex + (dy > 0 ? 1 : -1) + n) % n
+  }
+
+  function triggerMenu(index) {
+    var t = menuTask
+    var item = menuItems[index]
+    closeTaskMenu()
+    if (!t || !item) return
+    if (item.action === "OPEN") { svc.openInObsidian(t); close(); return }
+    var symbol = svc.symbolFor(item.action)
+    if (symbol !== "") svc.setStatus(t, symbol)
+  }
+
   function focusAdd() { if (content) content.focusAdd() }
   function focusFilter() { if (content) content.focusFilter() }
 
@@ -257,8 +305,13 @@ Panel {
     })
   } else {
     wantAdd = false
+    menuTask = null
   }
-  onFlatTasksChanged: if (cursorPos >= flatTasks.length) cursorPos = Math.max(0, flatTasks.length - 1)
+  onFlatTasksChanged: {
+    // The list was reread: a menu would point at a task that may have moved.
+    menuTask = null
+    if (cursorPos >= flatTasks.length) cursorPos = Math.max(0, flatTasks.length - 1)
+  }
 
   ShellIpc {
     target: root.ipcTarget
@@ -327,15 +380,23 @@ Panel {
         if (!root.cursorActive && root.flatTasks.length > 0) root.setCursor(0)
       }
 
-      onMoveRequested: function(dx, dy) { root.moveCursor(dy) }
-      onActivateRequested: root.setCursorStatus("NEXT")
-      onDeleteRequested: root.setCursorStatus("DONE")
+      onMoveRequested: function(dx, dy) {
+        if (root.menuTask) root.moveMenu(dy)
+        else root.moveCursor(dy)
+      }
+      onActivateRequested: {
+        if (root.menuTask) root.triggerMenu(root.menuIndex)
+        else root.setCursorStatus("NEXT")
+      }
+      onDeleteRequested: if (!root.menuTask) root.setCursorStatus("DONE")
       onCloseRequested: {
-        if (root.filterText !== "") root.filterText = ""
+        if (root.menuTask) root.closeTaskMenu()
+        else if (root.filterText !== "") root.filterText = ""
         else root.close()
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
+        if (root.menuTask) { root.closeTaskMenu(); return }
         if (t === "-") root.setCursorStatus("CANCELLED")
         else if (t === "i" || t === "I") root.setCursorStatus("IN_PROGRESS")
         else if (t === "u" || t === "U") root.setCursorStatus("TODO")
@@ -532,6 +593,48 @@ Panel {
           }
         }
       }
+
+      // The task menu sits over the scrolling list, so the panel's edge doesn't
+      // clip it. A click anywhere else closes it.
+      MouseArea {
+        anchors.fill: parent
+        visible: root.menuTask !== null
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onPressed: root.closeTaskMenu()
+      }
+
+      BorderSurface {
+        id: taskMenu
+        visible: root.menuTask !== null
+        width: Math.max(Style.space(180), menuColumn.implicitWidth) + padding * 2
+        height: menuColumn.implicitHeight + padding * 2
+        x: Math.max(0, Math.min(root.menuX, parent.width - width))
+        y: Math.max(0, Math.min(root.menuY, parent.height - height))
+        radius: Style.cornerRadius
+        color: Commons.Color.popups.background
+        borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Style.normalBorderWidth)
+        padding: Style.spacing.sm
+
+        Column {
+          id: menuColumn
+          x: taskMenu.contentLeftInset
+          y: taskMenu.contentTopInset
+          width: taskMenu.width - taskMenu.contentLeftInset - taskMenu.contentRightInset
+
+          Repeater {
+            model: root.menuItems
+            delegate: PopupMenuRow {
+              required property var modelData
+              required property int index
+              text: modelData.label
+              // Hover and the keyboard share one lit row.
+              highlighted: root.menuIndex === index
+              HoverHandler { onHoveredChanged: if (hovered) root.menuIndex = index }
+              onTriggered: root.triggerMenu(index)
+            }
+          }
+        }
+      }
     }
   }
 
@@ -586,10 +689,8 @@ Panel {
       acceptedButtons: Qt.LeftButton | Qt.RightButton
       cursorShape: Qt.PointingHandCursor
       onEntered: root.setCursor(row.flat)
-      onClicked: function(mouse) {
-        if (mouse.button === Qt.RightButton) { svc.openInObsidian(row.task); root.close() }
-        else svc.setStatus(row.task, svc.nextSymbol(row.task.status))
-      }
+      // The checkbox changes the status; anywhere else on the task opens its menu.
+      onClicked: function(mouse) { root.openTaskMenu(row.task, row, mouse.x, mouse.y) }
     }
 
     RowLayout {
@@ -602,12 +703,26 @@ Panel {
       spacing: Style.space(8)
 
       Text {
+        id: checkbox
         textFormat: Text.PlainText
         text: row.task ? root.statusGlyph(row.task) : ""
         color: row.task && row.task.statusType === "IN_PROGRESS" ? Commons.Color.accent : root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.heading
         Layout.alignment: Qt.AlignTop
+
+        MouseArea {
+          // A little larger than the glyph, so it is easy to hit.
+          anchors.fill: parent
+          anchors.margins: -Style.space(6)
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onEntered: root.setCursor(row.flat)
+          onClicked: {
+            root.closeTaskMenu()
+            svc.setStatus(row.task, svc.nextSymbol(row.task.status))
+          }
+        }
       }
 
       ColumnLayout {

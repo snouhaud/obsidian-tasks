@@ -73,8 +73,8 @@ on save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
 | Click                 | Open / close the list                                  |
 | Right click           | Refresh                                                |
 | Middle click          | Open the vault in Obsidian                             |
-| Click a task          | Next status                                            |
-| Right click a task    | Open its note in Obsidian                              |
+| Click a checkbox      | Next status                                            |
+| Click a task          | Menu: check / uncheck, in progress, cancel, open in Obsidian |
 | ↑ ↓ or `j` `k`        | Move between tasks                                     |
 | Space or Enter        | Next status (the vault's cycle)                        |
 | `x`                   | Done                                                   |
