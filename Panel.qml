@@ -20,6 +20,8 @@ Panel {
   property bool cursorActive: false
   property int cursorPos: 0
   property string filterText: ""
+  // The settings screen replaces the list while true.
+  property bool settingsMode: false
   // Set by the "addPrompt" IPC call: focus the add line once the panel is up.
   property bool wantAdd: false
 
@@ -36,7 +38,7 @@ Panel {
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
-  readonly property string barShows: String(setting("barShows", "Due"))
+  readonly property string barShows: String(svc.setting("barShows", "Due"))
 
   // Nerd Font (Material Design) glyphs.
   readonly property string glyphList: String.fromCodePoint(0xF0756)       // format-list-checks
@@ -51,6 +53,7 @@ Panel {
   readonly property string glyphOpen: String.fromCodePoint(0xF03CC)       // open-in-new
   readonly property string glyphAlert: String.fromCodePoint(0xF002A)      // alert-outline
   readonly property string glyphRepeat: String.fromCodePoint(0xF0456)     // repeat
+  readonly property string glyphSettings: String.fromCodePoint(0xF0493)   // cog
 
   Strings { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -285,6 +288,19 @@ Panel {
     if (symbol !== "") svc.setStatus(t, symbol)
   }
 
+  function openSettings() {
+    menuTask = null
+    settingsMode = true
+    if (panelFlick) panelFlick.contentY = 0
+    Qt.callLater(function() { if (content) content.focusSettings() })
+  }
+
+  function closeSettings() {
+    settingsMode = false
+    if (panelFlick) panelFlick.contentY = 0
+    Qt.callLater(function() { if (content) content.forceActiveFocus() })
+  }
+
   function focusAdd() { if (content) content.focusAdd() }
   function focusFilter() { if (content) content.focusFilter() }
 
@@ -299,13 +315,15 @@ Panel {
     if (panelFlick) panelFlick.contentY = 0
     Qt.callLater(function() {
       if (!content) return
-      if (wantAdd) content.focusAdd()
+      if (settingsMode) content.focusSettings()
+      else if (wantAdd) content.focusAdd()
       else content.forceActiveFocus()
       wantAdd = false
     })
   } else {
     wantAdd = false
     menuTask = null
+    settingsMode = false
   }
   onFlatTasksChanged: {
     // The list was reread: a menu would point at a task that may have moved.
@@ -326,6 +344,7 @@ Panel {
     }
     function add(text: string): string { return svc.add(text) ? "ok" : "busy" }
     function refresh(): string { svc.refresh(); return "ok" }
+    function openSettings(): void { root.openSettings(); root.open() }
     function count(): string { return String(root.counts.overdue + root.counts.today) + "\t" + String(root.counts.open) }
   }
 
@@ -361,7 +380,7 @@ Panel {
       property alias panelFlick: panelFlick
       implicitHeight: column.implicitHeight
       anchors.fill: parent
-      blocked: addField.activeFocus || filterField.activeFocus
+      blocked: root.settingsMode || addField.activeFocus || filterField.activeFocus
 
       function rowAt(index) {
         for (var g = 0; g < groupRepeater.count; g++) {
@@ -374,6 +393,7 @@ Panel {
       }
 
       function focusAdd() { addField.forceActiveFocus() }
+      function focusSettings() { settingsPage.forceActiveFocus() }
       function focusFilter() { filterField.visible = true; filterField.forceActiveFocus() }
       function backToList() {
         keyCatcher.forceActiveFocus()
@@ -405,6 +425,7 @@ Panel {
         else if (t === "/" || t === "f" || t === "F") Qt.callLater(focusFilter)
         else if (t === "r" || t === "R") svc.refresh()
         else if (t === "d" || t === "D") svc.includeDone = !svc.includeDone
+        else if (t === "," || t === "s" || t === "S") root.openSettings()
       }
 
       Flickable {
@@ -426,6 +447,7 @@ Panel {
           PanelHero {
             id: hero
             width: parent.width
+            visible: !root.settingsMode
             title: svc.vaultName !== "" ? strings.t("title") + " · " + svc.vaultName : strings.t("title")
             meta: root.heroMeta()
             foreground: root.foreground
@@ -458,6 +480,13 @@ Panel {
                   onClicked: { svc.openInObsidian(null); root.close() }
                 }
                 PanelActionButton {
+                  iconText: root.glyphSettings
+                  tooltipText: strings.t("settings.open")
+                  foreground: hero.foreground
+                  fontFamily: hero.fontFamily
+                  onClicked: root.openSettings()
+                }
+                PanelActionButton {
                   iconText: root.glyphRefresh
                   tooltipText: strings.t("refresh")
                   foreground: hero.foreground
@@ -469,127 +498,148 @@ Panel {
             }
           }
 
-          // Quick add: Return writes the task to the inbox note; Escape goes back to the list.
-          RowLayout {
+          // The list; the settings screen takes its place.
+          Column {
+            id: listPart
             width: parent.width
-            spacing: Style.space(6)
+            spacing: Style.space(10)
+            visible: !root.settingsMode
+
+            // Quick add: Return writes the task to the inbox note; Escape goes back to the list.
+            RowLayout {
+              width: parent.width
+              spacing: Style.space(6)
+              Text {
+                textFormat: Text.PlainText
+                text: root.glyphPlus
+                color: addField.activeFocus ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.heading
+                Layout.alignment: Qt.AlignVCenter
+              }
+              TextField {
+                id: addField
+                Layout.fillWidth: true
+                placeholderText: strings.t("add.placeholder")
+                foreground: root.foreground
+                maximumLength: 500
+                enabled: svc.vaultPath !== ""
+                Keys.onEscapePressed: { text = ""; keyCatcher.backToList() }
+                Keys.onReturnPressed: if (svc.add(text)) text = ""
+                Keys.onEnterPressed: if (svc.add(text)) text = ""
+                Keys.onDownPressed: keyCatcher.backToList()
+              }
+            }
+
+            // Filter: words, #tags or a folder name, all of which must match.
+            RowLayout {
+              width: parent.width
+              spacing: Style.space(6)
+              visible: filterField.visible
+              Text {
+                textFormat: Text.PlainText
+                text: root.glyphFilter
+                color: filterField.activeFocus ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.heading
+                Layout.alignment: Qt.AlignVCenter
+              }
+              TextField {
+                id: filterField
+                Layout.fillWidth: true
+                visible: root.filterText !== "" || activeFocus
+                placeholderText: strings.t("filter.placeholder")
+                foreground: root.foreground
+                maximumLength: 200
+                text: root.filterText
+                onTextEdited: { root.filterText = text; root.cursorPos = 0 }
+                Keys.onEscapePressed: { root.filterText = ""; keyCatcher.backToList() }
+                Keys.onReturnPressed: keyCatcher.backToList()
+                Keys.onEnterPressed: keyCatcher.backToList()
+                Keys.onDownPressed: keyCatcher.backToList()
+              }
+            }
+
             Text {
               textFormat: Text.PlainText
-              text: root.glyphPlus
-              color: addField.activeFocus ? root.foreground : root.dim
+              visible: text !== ""
+              width: parent.width
+              text: root.errorText()
+              color: root.urgent
               font.family: root.fontFamily
-              font.pixelSize: Style.font.heading
-              Layout.alignment: Qt.AlignVCenter
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
             }
-            TextField {
-              id: addField
-              Layout.fillWidth: true
-              placeholderText: strings.t("add.placeholder")
-              foreground: root.foreground
-              maximumLength: 500
-              enabled: svc.vaultPath !== ""
-              Keys.onEscapePressed: { text = ""; keyCatcher.backToList() }
-              Keys.onReturnPressed: if (svc.add(text)) text = ""
-              Keys.onEnterPressed: if (svc.add(text)) text = ""
-              Keys.onDownPressed: keyCatcher.backToList()
-            }
-          }
 
-          // Filter: words, #tags or a folder name, all of which must match.
-          RowLayout {
-            width: parent.width
-            spacing: Style.space(6)
-            visible: filterField.visible
             Text {
               textFormat: Text.PlainText
-              text: root.glyphFilter
-              color: filterField.activeFocus ? root.foreground : root.dim
+              visible: text !== ""
+              width: parent.width
+              text: root.noticeText()
+              color: svc.notice === "stale" || svc.notice === "recurring" ? root.urgent : root.dim
               font.family: root.fontFamily
-              font.pixelSize: Style.font.heading
-              Layout.alignment: Qt.AlignVCenter
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
             }
-            TextField {
-              id: filterField
-              Layout.fillWidth: true
-              visible: root.filterText !== "" || activeFocus
-              placeholderText: strings.t("filter.placeholder")
-              foreground: root.foreground
-              maximumLength: 200
-              text: root.filterText
-              onTextEdited: { root.filterText = text; root.cursorPos = 0 }
-              Keys.onEscapePressed: { root.filterText = ""; keyCatcher.backToList() }
-              Keys.onReturnPressed: keyCatcher.backToList()
-              Keys.onEnterPressed: keyCatcher.backToList()
-              Keys.onDownPressed: keyCatcher.backToList()
+
+            Repeater {
+              id: groupRepeater
+              model: root.groups
+
+              TaskGroup {
+                required property var modelData
+                required property int index
+                width: column.width
+                group: modelData
+                offset: root.groupOffset(index)
+              }
             }
-          }
 
-          Text {
-            textFormat: Text.PlainText
-            visible: text !== ""
-            width: parent.width
-            text: root.errorText()
-            color: root.urgent
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.WordWrap
-          }
+            Text {
+              textFormat: Text.PlainText
+              visible: svc.loaded && svc.lastError === "" && root.flatTasks.length === 0
+              width: parent.width
+              text: root.filterText !== "" ? strings.t("emptyFilter") : strings.t("empty")
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              horizontalAlignment: Text.AlignHCenter
+              wrapMode: Text.WordWrap
+            }
 
-          Text {
-            textFormat: Text.PlainText
-            visible: text !== ""
-            width: parent.width
-            text: root.noticeText()
-            color: svc.notice === "stale" || svc.notice === "recurring" ? root.urgent : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.WordWrap
-          }
+            Text {
+              textFormat: Text.PlainText
+              visible: svc.truncated
+              width: parent.width
+              text: strings.t("truncated").arg(Commons.I18n.formatNumber(svc.tasks.length))
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
 
-          Repeater {
-            id: groupRepeater
-            model: root.groups
-
-            TaskGroup {
-              required property var modelData
-              required property int index
-              width: column.width
-              group: modelData
-              offset: root.groupOffset(index)
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              text: strings.t("keys")
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
             }
           }
 
-          Text {
-            textFormat: Text.PlainText
-            visible: svc.loaded && svc.lastError === "" && root.flatTasks.length === 0
+          SettingsPage {
+            id: settingsPage
             width: parent.width
-            text: root.filterText !== "" ? strings.t("emptyFilter") : strings.t("empty")
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-          }
-
-          Text {
-            textFormat: Text.PlainText
-            visible: svc.truncated
-            width: parent.width
-            text: strings.t("truncated").arg(Commons.I18n.formatNumber(svc.tasks.length))
-            color: root.urgent
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-
-          Text {
-            textFormat: Text.PlainText
-            width: parent.width
-            text: strings.t("keys")
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
+            visible: root.settingsMode
+            svc: svc
+            strings: strings
+            foreground: root.foreground
+            dim: root.dim
+            urgent: root.urgent
+            fontFamily: root.fontFamily
+            onBack: root.closeSettings()
           }
         }
       }

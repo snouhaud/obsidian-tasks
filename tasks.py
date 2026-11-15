@@ -325,6 +325,49 @@ def scan(vault, paths, use_filter, include_done):
     }
 
 
+MAX_NOTES = 5000
+
+
+def list_notes(vault, use_filter):
+    """Every note of the vault with its number of open tasks, and every folder
+    with the total of its notes: what the settings screen offers to pick."""
+    cfg = read_config(vault)
+    gf = cfg["globalFilter"] if use_filter else ""
+    notes = []
+    folders = {}
+    truncated = False
+    for full in iter_markdown(vault, [""]):
+        rel = os.path.relpath(full, vault)
+        count = 0
+        try:
+            if os.path.getsize(full) <= MAX_FILE_BYTES:
+                with open(full, encoding="utf-8", errors="replace", newline="") as fh:
+                    text = fh.read()
+                if "] " in text and (not gf or gf in text):
+                    for _, line in task_lines(text):
+                        t = parse_task(line, cfg, use_filter)
+                        if t and t["statusType"] not in ("DONE", "CANCELLED", "NON_TASK"):
+                            count += 1
+        except OSError:
+            pass
+        notes.append({"path": rel, "tasks": count})
+        folder = os.path.dirname(rel)
+        while folder:
+            folders[folder] = folders.get(folder, 0) + count
+            folder = os.path.dirname(folder)
+        if len(notes) >= MAX_NOTES:
+            truncated = True
+            break
+    notes.sort(key=lambda n: n["path"].lower())
+    return {
+        "ok": True,
+        "notes": notes,
+        "folders": [{"path": f, "tasks": c} for f, c in sorted(folders.items(), key=lambda x: x[0].lower())],
+        "truncated": truncated,
+        "config": public_config(cfg),
+    }
+
+
 def public_config(cfg):
     return {
         "globalFilter": cfg["globalFilter"],
@@ -537,6 +580,8 @@ def main(argv):
         return set_status(vault, rest[0], number, rest[2], rest[3])
     if cmd == "add" and len(rest) == 2:
         return add_task(vault, rest[0], rest[1])
+    if cmd == "notes":
+        return list_notes(vault, "--no-global-filter" not in rest)
     if cmd == "config":
         return {"ok": True, "config": public_config(read_config(vault))}
     raise Failure("usage")

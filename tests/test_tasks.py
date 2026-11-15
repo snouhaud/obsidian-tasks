@@ -213,6 +213,21 @@ class CommandTests(unittest.TestCase):
         finally:
             v.close()
 
+    def test_notes_lists_notes_and_folders(self):
+        self.v.write("Projets/Client/A.md", "- [ ] #task one\n- [ ] plain\n- [x] #task done\n")
+        self.v.write("Projets/B.md", "- [ ] #task two\n- [/] #task three\n")
+        self.v.write("Notes.md", "no task\n")
+        self.v.write(".obsidian/C.md", "- [ ] #task hidden\n")
+        r = self.run_cli("notes", self.v.path)
+        self.assertEqual(r["notes"], [
+            {"path": "Notes.md", "tasks": 0},
+            {"path": "Projets/B.md", "tasks": 2},
+            {"path": "Projets/Client/A.md", "tasks": 1},
+        ])
+        self.assertEqual(r["folders"], [{"path": "Projets", "tasks": 3}, {"path": "Projets/Client", "tasks": 1}])
+        r = self.run_cli("notes", self.v.path, "--no-global-filter")
+        self.assertEqual(r["folders"][0], {"path": "Projets", "tasks": 4})
+
     def test_missing_vault(self):
         self.assertEqual(self.run_cli("scan", "/nonexistent/vault")["error"], "noVault")
 
@@ -236,7 +251,8 @@ class StaticTests(unittest.TestCase):
     def test_every_used_key_exists(self):
         import re
         en = self.catalog("en")
-        used = {k for k in re.findall(r'strings\.tn?\("([^"]+)"', self.qml("Panel.qml")) if not k.endswith(".")}
+        src = self.qml("Panel.qml") + self.qml("SettingsPage.qml")
+        used = {k for k in re.findall(r'strings\.tn?\("([^"]+)"', src) if not k.endswith(".")}
         dynamic = {"group.overdue", "group.today", "group.upcoming", "group.noDate", "group.done",
                    "stale", "recurring", "error.noVault", "error.outsideVault", "error.noFile",
                    "error.empty", "error.notATask", "error.helperFailed"}
@@ -244,7 +260,7 @@ class StaticTests(unittest.TestCase):
 
     def test_all_text_is_plain(self):
         import re
-        for name in ("Panel.qml",):
+        for name in ("Panel.qml", "SettingsPage.qml"):
             src = self.qml(name)
             texts = len(re.findall(r"^\s*Text \{", src, re.M))
             plain = src.count("textFormat: Text.PlainText")
@@ -252,6 +268,7 @@ class StaticTests(unittest.TestCase):
 
     def test_helper_called_with_argv_only(self):
         src = self.qml("Service.qml")
+        self.assertIn('"omarchy-bar", "set"', src)
         self.assertNotIn('"sh"', src)
         self.assertNotIn('"bash"', src)
         self.assertNotIn("-c", [w.strip('"') for w in src.split()])

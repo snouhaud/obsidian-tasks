@@ -25,6 +25,16 @@ Item {
   property string notice: ""
   property double scannedAt: 0
 
+  // For the settings screen: the vault's notes and folders with their number
+  // of open tasks, and the settings saved but not yet back from shell.json.
+  property var notes: []
+  property var folders: []
+  property bool notesLoaded: false
+  property var overrides: ({})
+  property var saveQueue: []
+  property string saveError: ""
+  readonly property string widgetId: "io.github.snouhaud.tasks"
+
   readonly property bool busy: scanProcess.running || editProcess.running
   readonly property string helperPath: decodeURIComponent(String(Qt.resolvedUrl("tasks.py")).replace(/^file:\/\//, ""))
   readonly property string home: Quickshell.env("HOME") || ""
@@ -60,6 +70,7 @@ Item {
   }
 
   function setting(name, fallback) {
+    if (overrides && overrides[name] !== undefined) return overrides[name]
     var value = settings ? settings[name] : undefined
     return value === undefined || value === null ? fallback : value
   }
@@ -153,6 +164,71 @@ Item {
     Quickshell.execDetached(["xdg-open", url])
   }
 
+  // ------------------------------------------------------------ settings
+
+  function listNotes() {
+    if (vaultPath === "" || notesProcess.running) return
+    var cmd = ["python3", "-I", helperPath, "notes", vaultPath]
+    if (!useGlobalFilter) cmd.push("--no-global-filter")
+    notesProcess.command = cmd
+    notesProcess.running = true
+  }
+
+  function applyNotes(raw) {
+    var obj = parseLine(raw)
+    notesLoaded = true
+    if (!obj || obj.ok !== true) { notes = []; folders = []; return }
+    function clean(list) {
+      var out = []
+      var src = Array.isArray(list) ? list.slice(0, 5000) : []
+      for (var i = 0; i < src.length; i++) {
+        var n = src[i]
+        if (!n || typeof n.path !== "string" || n.path === "") continue
+        var c = parseInt(n.tasks, 10)
+        out.push({ path: clip(n.path, 500), tasks: isFinite(c) ? Math.max(0, c) : 0 })
+      }
+      return out
+    }
+    notes = clean(obj.notes)
+    folders = clean(obj.folders)
+  }
+
+  // Writes one setting of this widget to shell.json through `omarchy-bar set`
+  // (argv only). The value shows at once; shell.json catches up on reload.
+  function saveSetting(key, value) {
+    var next = {}
+    for (var k in overrides) next[k] = overrides[k]
+    next[key] = value
+    overrides = next
+    var isJson = typeof value !== "string"
+    var cmd = ["omarchy-bar", "set", widgetId, key, isJson ? JSON.stringify(value) : String(value)]
+    if (isJson) cmd.push("--json")
+    saveQueue = saveQueue.concat([cmd])
+    saveError = ""
+    runSaveQueue()
+  }
+
+  function runSaveQueue() {
+    if (saveProcess.running || saveQueue.length === 0) return
+    saveProcess.command = saveQueue[0]
+    saveQueue = saveQueue.slice(1)
+    saveProcess.running = true
+  }
+
+  // Drops the pending values shell.json now holds, so a later hand edit of
+  // shell.json is never masked.
+  function pruneOverrides() {
+    var next = {}
+    var kept = false
+    for (var k in overrides) {
+      var saved = settings ? settings[k] : undefined
+      if (JSON.stringify(saved) !== JSON.stringify(overrides[k])) { next[k] = overrides[k]; kept = true }
+    }
+    overrides = kept ? next : ({})
+  }
+
+  onSettingsChanged: pruneOverrides()
+
   // ------------------------------------------------------------ results
 
   function applyScan(raw) {
@@ -228,10 +304,16 @@ Item {
 
   readonly property string editKind: editProcess.command.length > 3 ? String(editProcess.command[3]) : ""
 
-  onVaultPathChanged: Qt.callLater(refresh)
   onPathsChanged: Qt.callLater(refresh)
-  onUseGlobalFilterChanged: Qt.callLater(refresh)
+  onUseGlobalFilterChanged: {
+    Qt.callLater(refresh)
+    if (notesLoaded) Qt.callLater(listNotes)
+  }
   onIncludeDoneChanged: Qt.callLater(refresh)
+  onVaultPathChanged: {
+    notes = []; folders = []; notesLoaded = false
+    Qt.callLater(refresh)
+  }
 
   Timer {
     interval: root.refreshMinutes * 60000
@@ -270,6 +352,35 @@ Item {
     onExited: function(exitCode) {
       if (exitCode === 0) root.applyEdit(editOut.text)
       else { root.setError("helperFailed", "exit " + exitCode); root.refresh() }
+    }
+  }
+
+  Process {
+    id: notesProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: notesOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode === 0) root.applyNotes(notesOut.text)
+      else root.notesLoaded = true
+    }
+  }
+
+  Process {
+    id: saveProcess
+    running: false
+    command: []
+    stderr: StdioCollector { id: saveErr; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        // Not saved: show the value shell.json really has.
+        root.saveError = root.clip(saveErr.text, 200).trim() || ("exit " + exitCode)
+        var next = {}
+        for (var k in root.overrides) if (k !== String(saveProcess.command[3])) next[k] = root.overrides[k]
+        root.overrides = next
+      }
+      root.pruneOverrides()
+      root.runSaveQueue()
     }
   }
 }
