@@ -5,6 +5,8 @@ An [Omarchy](https://omarchy.org) bar widget for your
 (or from a key binding) the list of open tasks. Change a task's status or add
 a new one without opening Obsidian.
 
+![Obsidian Tasks popup](preview.png)
+
 It reads and writes plain Markdown in your vault, in the emoji format of the
 [Tasks](https://publish.obsidian.md/tasks/) plugin, and follows that plugin's
 settings when the vault has them: global filter, custom statuses, done and
