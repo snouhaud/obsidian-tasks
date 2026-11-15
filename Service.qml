@@ -218,6 +218,7 @@ Item {
   // Drops the pending values shell.json now holds, so a later hand edit of
   // shell.json is never masked.
   function pruneOverrides() {
+    if (Object.keys(overrides).length === 0) return
     var next = {}
     var kept = false
     for (var k in overrides) {
