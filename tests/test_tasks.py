@@ -215,5 +215,45 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.run_cli("scan", "/nonexistent/vault")["error"], "noVault")
 
 
+class StaticTests(unittest.TestCase):
+    """Catalogs and QML rules that a broken edit would silently violate."""
+
+    ROOT = os.path.dirname(HERE)
+
+    def catalog(self, code):
+        with open(os.path.join(self.ROOT, "i18n", code + ".json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def qml(self, name):
+        with open(os.path.join(self.ROOT, name), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_catalogs_have_same_keys(self):
+        self.assertEqual(set(self.catalog("en")), set(self.catalog("fr")))
+
+    def test_every_used_key_exists(self):
+        import re
+        en = self.catalog("en")
+        used = {k for k in re.findall(r'strings\.tn?\("([^"]+)"', self.qml("Panel.qml")) if not k.endswith(".")}
+        dynamic = {"group.overdue", "group.today", "group.upcoming", "group.noDate", "group.done",
+                   "stale", "recurring", "error.noVault", "error.outsideVault", "error.noFile",
+                   "error.empty", "error.notATask", "error.helperFailed"}
+        self.assertFalse((used | dynamic) - set(en))
+
+    def test_all_text_is_plain(self):
+        import re
+        for name in ("Panel.qml",):
+            src = self.qml(name)
+            texts = len(re.findall(r"^\s*Text \{", src, re.M))
+            plain = src.count("textFormat: Text.PlainText")
+            self.assertGreaterEqual(plain, texts, name)
+
+    def test_helper_called_with_argv_only(self):
+        src = self.qml("Service.qml")
+        self.assertNotIn('"sh"', src)
+        self.assertNotIn('"bash"', src)
+        self.assertNotIn("-c", [w.strip('"') for w in src.split()])
+
+
 if __name__ == "__main__":
     unittest.main()
