@@ -56,6 +56,8 @@ Panel {
   readonly property string glyphSettings: String.fromCodePoint(0xF0493)   // cog
 
   Strings { id: strings; directory: Qt.resolvedUrl("i18n") }
+  readonly property var catalog: strings
+  readonly property var service: svc
 
   Service {
     id: svc
@@ -633,8 +635,9 @@ Panel {
             id: settingsPage
             width: parent.width
             visible: root.settingsMode
-            svc: svc
-            strings: strings
+            // Through root: inside this element, "svc" would name its own property.
+            svc: root.service
+            strings: root.catalog
             foreground: root.foreground
             dim: root.dim
             urgent: root.urgent
