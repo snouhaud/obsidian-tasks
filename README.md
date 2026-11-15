@@ -63,7 +63,7 @@ on save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
 | `barShows`        | `"Due"`      | `Due` (overdue + today), `Open` (all open tasks) or `Icon`             |
 
 ```json
-{ "id": "io.github.snouhaud.tasks", "paths": "HeyData/, Inbox.md", "inboxNote": "Inbox.md" }
+{ "id": "io.github.snouhaud.tasks", "paths": "Work/, Inbox.md", "inboxNote": "Inbox.md" }
 ```
 
 ## Usage
