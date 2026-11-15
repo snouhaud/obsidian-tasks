@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""Read and edit Obsidian Tasks (emoji format) for the Omarchy bar widget.
+
+Standard library only. Every command prints exactly one JSON line on stdout:
+{"ok": true, ...} or {"ok": false, "error": "<code>", "detail": "..."}.
+
+    tasks.py scan   <vault> [--paths "A/, B.md"] [--no-global-filter] [--done]
+    tasks.py set    <vault> <file> <line> <expected-line> <status-symbol>
+    tasks.py add    <vault> <inbox-note> <text>
+    tasks.py config <vault>
+
+Edits are conditional: `set` rewrites a line only if it still reads exactly
+like <expected-line>, so a change made meanwhile in Obsidian is never
+overwritten (the answer is then "stale" and the widget rescans). Files are
+replaced atomically and keep their line endings.
+"""
+
+import datetime as _dt
+import json
+import os
+import re
+import sys
+import tempfile
+
+MAX_FILES = 20000
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_TASKS = 2000
+MAX_TEXT = 500
+SKIP_DIRS = {".obsidian", ".git", ".trash", "node_modules", ".stfolder"}
+
+DEFAULT_STATUSES = [
+    {"symbol": " ", "name": "Todo", "next": "x", "type": "TODO"},
+    {"symbol": "x", "name": "Done", "next": " ", "type": "DONE"},
+    {"symbol": "/", "name": "In Progress", "next": "x", "type": "IN_PROGRESS"},
+    {"symbol": "-", "name": "Cancelled", "next": " ", "type": "CANCELLED"},
+]
+STATUS_TYPES = {"TODO", "DONE", "IN_PROGRESS", "CANCELLED", "NON_TASK", "ON_HOLD"}
+
+VS = "️?"  # optional emoji variation selector
+DATE = r"(\d{4}-\d{2}-\d{2})"
+FIELD_RES = {
+    "due": re.compile("(?:\U0001F4C5|\U0001F4C6|\U0001F5D3)" + VS + r"\s*" + DATE),
+    "scheduled": re.compile("(?:⏳|⌛)" + VS + r"\s*" + DATE),
+    "start": re.compile("\U0001F6EB" + VS + r"\s*" + DATE),
+    "created": re.compile("➕" + VS + r"\s*" + DATE),
+    "done": re.compile("✅" + VS + r"\s*" + DATE),
+    "cancelled": re.compile("❌" + VS + r"\s*" + DATE),
+}
+DONE_FIELD_RE = re.compile(r"\s*✅" + VS + r"\s*\d{4}-\d{2}-\d{2}")
+CANCELLED_FIELD_RE = re.compile(r"\s*❌" + VS + r"\s*\d{4}-\d{2}-\d{2}")
+RECURRENCE_RE = re.compile("\U0001F501" + VS + r"\s*([a-zA-Z0-9, !]+?)(?=\s*(?:[\U0001F300-\U0001FAFF←-⯿]|\^[\w-]+\s*$|$))")
+PRIORITIES = [  # (emoji, value) highest first; value 0 = none
+    ("\U0001F53A", 5), ("⏫", 4), ("\U0001F53C", 3), ("\U0001F53D", 1), ("⏬", 0),
+]
+PRIORITY_RE = re.compile("(\U0001F53A|⏫|\U0001F53C|\U0001F53D|⏬)" + VS)
+BLOCK_LINK_RE = re.compile(r"\s\^[A-Za-z0-9-]+\s*$")
+TAG_RE = re.compile(r"(?<![\w&/])#[^\s#,;:!?()\[\]{}\"'`<>|]+")
+TASK_RE = re.compile(r"^((?:\s*>)*\s*(?:[-*+]|\d+[.)]) +\[)(.)(\] +)(.*)$")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+# Every field emoji, to strip them from the description shown in the widget.
+FIELD_STRIP_RE = re.compile(
+    "(?:\U0001F4C5|\U0001F4C6|\U0001F5D3|⏳|⌛|\U0001F6EB|➕|✅|❌)" + VS + r"\s*\d{4}-\d{2}-\d{2}"
+    "|\U0001F501" + VS + r"[^\U0001F300-\U0001FAFF←-⯿]*"
+    "|(?:\U0001F194|⛔|\U0001F3C1)" + VS + r"\s*[\w,-]*"
+    "|(?:\U0001F53A|⏫|\U0001F53C|\U0001F53D|⏬)" + VS
+)
+
+
+class Failure(Exception):
+    def __init__(self, code, detail=""):
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def today():
+    override = os.environ.get("OBSIDIAN_TASKS_TODAY", "")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", override):
+        return override
+    return _dt.date.today().isoformat()
+
+
+# ------------------------------------------------------------------ vault
+
+def resolve_vault(vault):
+    path = os.path.realpath(os.path.expanduser(vault or ""))
+    if not vault or not os.path.isdir(path):
+        raise Failure("noVault", vault or "")
+    return path
+
+
+def inside(vault, rel):
+    """Absolute path of `rel` inside the vault, or a Failure if it escapes."""
+    rel = (rel or "").strip().lstrip("/")
+    full = os.path.realpath(os.path.join(vault, rel))
+    if full != vault and not full.startswith(vault + os.sep):
+        raise Failure("outsideVault", rel)
+    return full
+
+
+def read_config(vault):
+    """The Tasks plugin settings that matter here, with Tasks' own defaults."""
+    cfg = {
+        "globalFilter": "",
+        "removeGlobalFilter": False,
+        "setDoneDate": True,
+        "setCancelledDate": True,
+        "setCreatedDate": False,
+        "statuses": [dict(s) for s in DEFAULT_STATUSES],
+        "tasksPlugin": False,
+        "advancedUri": os.path.isdir(os.path.join(vault, ".obsidian", "plugins", "obsidian-advanced-uri")),
+    }
+    path =os.path.join(vault, ".obsidian", "plugins", "obsidian-tasks-plugin", "data.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return cfg
+    if not isinstance(data, dict):
+        return cfg
+    cfg["tasksPlugin"] = True
+    gf = data.get("globalFilter")
+    if isinstance(gf, str):
+        cfg["globalFilter"] = gf.strip()[:100]
+    for key in ("removeGlobalFilter", "setDoneDate", "setCancelledDate", "setCreatedDate"):
+        if isinstance(data.get(key), bool):
+            cfg[key] = data[key]
+    settings = data.get("statusSettings")
+    if isinstance(settings, dict):
+        found = []
+        seen = set()
+        for group in ("coreStatuses", "customStatuses"):
+            for s in settings.get(group) or []:
+                if not isinstance(s, dict):
+                    continue
+                sym = s.get("symbol")
+                if not isinstance(sym, str) or len(sym) != 1 or sym in seen:
+                    continue
+                nxt = s.get("nextStatusSymbol")
+                typ = s.get("type") if s.get("type") in STATUS_TYPES else "TODO"
+                found.append({
+                    "symbol": sym,
+                    "name": str(s.get("name") or sym)[:40],
+                    "next": nxt if isinstance(nxt, str) and len(nxt) == 1 else "x",
+                    "type": typ,
+                })
+                seen.add(sym)
+        if found:
+            cfg["statuses"] = found
+    return cfg
+
+
+def status_map(cfg):
+    return {s["symbol"]: s for s in cfg["statuses"]}
+
+
+def status_type(cfg, symbol):
+    s = status_map(cfg).get(symbol)
+    if s:
+        return s["type"]
+    return "DONE" if symbol in ("x", "X") else "TODO"
+
+
+# ------------------------------------------------------------------ parsing
+
+def has_global_filter(body, gf):
+    if not gf:
+        return True
+    return re.search(r"(?:^|\s)" + re.escape(gf) + r"(?=\s|$|/)", body) is not None
+
+
+def parse_task(line, cfg, use_filter=True):
+    """The fields of a task line, or None when the line is not a task."""
+    m = TASK_RE.match(line)
+    if not m:
+        return None
+    symbol, body = m.group(2), m.group(4)
+    gf = cfg["globalFilter"] if use_filter else ""
+    if not has_global_filter(body, gf):
+        return None
+    fields = {}
+    for name, rx in FIELD_RES.items():
+        fm = rx.search(body)
+        fields[name] = fm.group(1) if fm else ""
+    pm = PRIORITY_RE.search(body)
+    priority = 2  # Tasks' "normal"
+    if pm:
+        priority = dict(PRIORITIES)[pm.group(1)]
+    rm = RECURRENCE_RE.search(body)
+    desc = FIELD_STRIP_RE.sub("", body)
+    desc = BLOCK_LINK_RE.sub("", desc)
+    if cfg["globalFilter"] and cfg["removeGlobalFilter"]:
+        desc = re.sub(r"(?:^|\s)" + re.escape(cfg["globalFilter"]) + r"(?=\s|$)", " ", desc)
+    desc = re.sub(r"\s+", " ", desc).strip()
+    tags = [t for t in TAG_RE.findall(body) if t != cfg["globalFilter"]][:20]
+    return {
+        "status": symbol,
+        "statusType": status_type(cfg, symbol),
+        "description": desc[:MAX_TEXT],
+        "tags": tags,
+        "priority": priority,
+        "recurring": bool(rm),
+        "recurrence": rm.group(1).strip()[:80] if rm else "",
+        **fields,
+    }
+
+
+def iter_markdown(vault, roots):
+    count = 0
+    stack = []
+    for rel in roots:
+        full = inside(vault, rel)
+        if os.path.isfile(full) and full.endswith(".md"):
+            yield full
+            count += 1
+        elif os.path.isdir(full):
+            stack.append(full)
+    while stack:
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        entries.sort(key=lambda e: e.name, reverse=True)
+        for e in entries:
+            if e.name.startswith(".") or e.name in SKIP_DIRS:
+                continue
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                elif e.name.endswith(".md") and e.is_file():
+                    count += 1
+                    if count > MAX_FILES:
+                        return
+                    yield e.path
+            except OSError:
+                continue
+
+
+CANDIDATE_RE = re.compile(r"^[ \t>]*(?:[-*+]|\d+[.)]) +\[.\] [^\r\n]*", re.M)
+
+
+def task_lines(text):
+    """(line number from 1, line) for lines outside code fences and frontmatter."""
+    if "```" not in text and "~~~" not in text and not text.startswith("---"):
+        # Fast path: no fence, no frontmatter. Jump straight to candidate lines.
+        pos = 0
+        number = 1
+        for m in CANDIDATE_RE.finditer(text):
+            number += text.count("\n", pos, m.start())
+            pos = m.start()
+            yield number, m.group(0)
+        return
+    lines = text.splitlines()
+    fence = None
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for i in range(1, min(len(lines), 200)):
+            if lines[i].strip() in ("---", "..."):
+                start = i + 1
+                break
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if "`" in line or "~" in line:
+            fm = FENCE_RE.match(line)
+            if fm:
+                if fence is None:
+                    fence = fm.group(1)
+                elif fm.group(1) == fence:
+                    fence = None
+                continue
+        if fence is None and "] " in line:
+            yield i + 1, line
+
+
+def split_paths(spec):
+    parts = [p.strip() for p in re.split(r"[,\n;]", spec or "")]
+    return [p for p in parts if p] or [""]
+
+
+def scan(vault, paths, use_filter, include_done):
+    cfg = read_config(vault)
+    gf = cfg["globalFilter"] if use_filter else ""
+    tasks = []
+    truncated = False
+    for full in iter_markdown(vault, split_paths(paths)):
+        try:
+            if os.path.getsize(full) > MAX_FILE_BYTES:
+                continue
+            with open(full, encoding="utf-8", errors="replace", newline="") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if "] " not in text or (gf and gf not in text):
+            continue
+        rel = os.path.relpath(full, vault)
+        for number, line in task_lines(text):
+            t = parse_task(line, cfg, use_filter)
+            if not t:
+                continue
+            if not include_done and t["statusType"] in ("DONE", "CANCELLED", "NON_TASK"):
+                continue
+            t["file"] = rel
+            t["line"] = number
+            t["raw"] = line
+            tasks.append(t)
+            if len(tasks) >= MAX_TASKS:
+                truncated = True
+                break
+        if truncated:
+            break
+    return {
+        "ok": True,
+        "vault": os.path.basename(vault),
+        "today": today(),
+        "tasks": tasks,
+        "truncated": truncated,
+        "config": public_config(cfg),
+    }
+
+
+def public_config(cfg):
+    return {
+        "globalFilter": cfg["globalFilter"],
+        "statuses": cfg["statuses"],
+        "tasksPlugin": cfg["tasksPlugin"],
+        "advancedUri": cfg["advancedUri"],
+    }
+
+
+# ------------------------------------------------------------------ editing
+
+def with_status(line, cfg, new_symbol):
+    """The line with its checkbox set to `new_symbol` and done/cancelled dates kept in step."""
+    m = TASK_RE.match(line)
+    if not m:
+        raise Failure("notATask")
+    prefix, close, body = m.group(1), m.group(3), m.group(4)
+    new_type = status_type(cfg, new_symbol)
+    body = DONE_FIELD_RE.sub("", body)
+    body = CANCELLED_FIELD_RE.sub("", body)
+    stamp = ""
+    if new_type == "DONE" and cfg["setDoneDate"]:
+        stamp = " ✅ " + today()
+    elif new_type == "CANCELLED" and cfg["setCancelledDate"]:
+        stamp = " ❌ " + today()
+    if stamp:
+        link = BLOCK_LINK_RE.search(body)
+        if link:
+            body = body[:link.start()].rstrip() + stamp + body[link.start():]
+        else:
+            body = body.rstrip() + stamp
+    return prefix + new_symbol + close + body
+
+
+def atomic_write(path, data):
+    d = os.path.dirname(path)
+    st = None
+    try:
+        st = os.stat(path)
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(prefix=".tasks-", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(data)
+        if st is not None:
+            os.chmod(tmp, st.st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def set_status(vault, rel, number, expected, new_symbol):
+    if len(new_symbol) != 1 or new_symbol in "\r\n]":
+        raise Failure("badStatus", new_symbol)
+    cfg = read_config(vault)
+    full = inside(vault, rel)
+    if not full.endswith(".md") or not os.path.isfile(full):
+        raise Failure("noFile", rel)
+    with open(full, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    lines = text.splitlines(keepends=True)
+    idx = number - 1
+    if idx < 0 or idx >= len(lines):
+        raise Failure("stale")
+    current = lines[idx]
+    body = current.rstrip("\r\n")
+    ending = current[len(body):]
+    if body != expected:
+        raise Failure("stale")
+    task = parse_task(body, cfg, use_filter=False)
+    if task is None:
+        raise Failure("notATask")
+    if task["recurring"] and status_type(cfg, new_symbol) == "DONE":
+        raise Failure("recurring")
+    updated = with_status(body, cfg, new_symbol)
+    lines[idx] = updated + ending
+    atomic_write(full, "".join(lines))
+    return {"ok": True, "file": rel, "line": number, "raw": updated}
+
+
+# ------------------------------------------------------------------ adding
+
+WEEKDAYS = {
+    "lun": 0, "lundi": 0, "mon": 0, "monday": 0,
+    "mar": 1, "mardi": 1, "tue": 1, "tuesday": 1,
+    "mer": 2, "mercredi": 2, "wed": 2, "wednesday": 2,
+    "jeu": 3, "jeudi": 3, "thu": 3, "thursday": 3,
+    "ven": 4, "vendredi": 4, "fri": 4, "friday": 4,
+    "sam": 5, "samedi": 5, "sat": 5, "saturday": 5,
+    "dim": 6, "dimanche": 6, "sun": 6, "sunday": 6,
+}
+RELATIVE = {
+    "auj": 0, "aujourdhui": 0, "aujourd'hui": 0, "today": 0, "tod": 0,
+    "demain": 1, "dem": 1, "tomorrow": 1, "tom": 1,
+    "apresdemain": 2, "après-demain": 2, "apres-demain": 2,
+}
+SHORTHAND_DATE_RE = re.compile(r"(?:^|\s)@(\S+)")
+SHORTHAND_PRIO_RE = re.compile(r"(?:^|\s)(!{1,3})(?=\s|$)")
+
+
+def shorthand_date(token, base):
+    t = token.lower()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t):
+        try:
+            _dt.date.fromisoformat(t)
+            return t
+        except ValueError:
+            return None
+    if t in RELATIVE:
+        return (base + _dt.timedelta(days=RELATIVE[t])).isoformat()
+    if t in WEEKDAYS:
+        delta = (WEEKDAYS[t] - base.weekday()) % 7 or 7
+        return (base + _dt.timedelta(days=delta)).isoformat()
+    m = re.fullmatch(r"\+(\d{1,3})([jdsw]?)", t)
+    if m:
+        n = int(m.group(1)) * (7 if m.group(2) in ("s", "w") else 1)
+        return (base + _dt.timedelta(days=n)).isoformat()
+    return None
+
+
+def build_task(text, cfg):
+    """The Tasks line for quick-entry text: `Call Paul @tomorrow !!`."""
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", text or "").strip()[:MAX_TEXT]
+    base = _dt.date.fromisoformat(today())
+    due = ""
+    for m in list(SHORTHAND_DATE_RE.finditer(text)):
+        d = shorthand_date(m.group(1), base)
+        if d:
+            due = d
+            text = text.replace(m.group(0), " ", 1)
+    prio = ""
+    pm = SHORTHAND_PRIO_RE.search(text)
+    if pm:
+        prio = {"!!!": "⏫", "!!": "\U0001F53C", "!": "\U0001F53D"}[pm.group(1)]
+        text = text[:pm.start()] + " " + text[pm.end():]
+    desc = re.sub(r"\s+", " ", text).strip()
+    if not desc:
+        raise Failure("empty")
+    parts = []
+    gf = cfg["globalFilter"]
+    if gf and not has_global_filter(desc, gf):
+        parts.append(gf)
+    parts.append(desc)
+    if prio:
+        parts.append(prio)
+    if cfg["setCreatedDate"]:
+        parts.append("➕ " + base.isoformat())
+    if due:
+        parts.append("\U0001F4C5 " + due)
+    return "- [ ] " + " ".join(parts)
+
+
+def add_task(vault, inbox, text):
+    cfg = read_config(vault)
+    rel = (inbox or "Inbox.md").strip()
+    if not rel.endswith(".md"):
+        rel += ".md"
+    full = inside(vault, rel)
+    line = build_task(text, cfg)
+    existing = ""
+    if os.path.exists(full):
+        if not os.path.isfile(full):
+            raise Failure("noFile", rel)
+        with open(full, encoding="utf-8", newline="") as fh:
+            existing = fh.read()
+    else:
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+    ending = "\r\n" if "\r\n" in existing else "\n"
+    if existing and not existing.endswith(("\n", "\r")):
+        existing += ending
+    number = len(existing.splitlines()) + 1
+    atomic_write(full, existing + line + ending)
+    return {"ok": True, "file": os.path.relpath(full, vault), "line": number, "raw": line}
+
+
+# ------------------------------------------------------------------ main
+
+def main(argv):
+    if len(argv) < 2:
+        raise Failure("usage")
+    cmd = argv[0]
+    vault = resolve_vault(argv[1])
+    rest = argv[2:]
+    if cmd == "scan":
+        paths = ""
+        use_filter = True
+        include_done = False
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--paths" and i + 1 < len(rest):
+                paths = rest[i + 1]
+                i += 2
+                continue
+            if rest[i] == "--no-global-filter":
+                use_filter = False
+            elif rest[i] == "--done":
+                include_done = True
+            i += 1
+        return scan(vault, paths, use_filter, include_done)
+    if cmd == "set" and len(rest) == 4:
+        try:
+            number = int(rest[1])
+        except ValueError:
+            raise Failure("usage")
+        return set_status(vault, rest[0], number, rest[2], rest[3])
+    if cmd == "add" and len(rest) == 2:
+        return add_task(vault, rest[0], rest[1])
+    if cmd == "config":
+        return {"ok": True, "config": public_config(read_config(vault))}
+    raise Failure("usage")
+
+
+if __name__ == "__main__":
+    try:
+        emit(main(sys.argv[1:]))
+    except Failure as f:
+        emit({"ok": False, "error": f.code, "detail": str(f.detail)[:200]})
+    except OSError as e:
+        emit({"ok": False, "error": "io", "detail": str(e)[:200]})

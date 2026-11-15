@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.snouhaud.tasks",
+  "name": "Obsidian Tasks",
+  "version": "0.1.0",
+  "author": "Stéphane Nouhaud (snouhaud)",
+  "license": "MIT",
+  "description": "Your Obsidian tasks in the bar: see what is due, change a task's status and add new ones without opening Obsidian. Follows the Tasks plugin's emoji format.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Obsidian Tasks",
+    "description": "Tasks due today or overdue in the bar; list, status changes and quick add in a popup.",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "vaultPath": "",
+      "paths": "",
+      "inboxNote": "Inbox.md",
+      "useGlobalFilter": true,
+      "refreshMinutes": 5,
+      "barShows": "Due"
+    },
+    "schema": [
+      {
+        "key": "vaultPath",
+        "type": "path",
+        "label": "Vault folder",
+        "defaultValue": "",
+        "description": "Empty: the vault Obsidian last had open."
+      },
+      {
+        "key": "paths",
+        "type": "string",
+        "label": "Notes and folders to read",
+        "defaultValue": "",
+        "description": "Comma-separated, relative to the vault (e.g. \"Projects/, Inbox.md\"). Empty: the whole vault."
+      },
+      {
+        "key": "inboxNote",
+        "type": "string",
+        "label": "Note that receives new tasks",
+        "defaultValue": "Inbox.md",
+        "description": "Relative to the vault. Created on the first add."
+      },
+      {
+        "key": "useGlobalFilter",
+        "type": "boolean",
+        "label": "Only lines with the Tasks global filter",
+        "defaultValue": true,
+        "description": "Uses the global filter set in the vault's Tasks plugin (e.g. #task), if any."
+      },
+      {
+        "key": "refreshMinutes",
+        "type": "integer",
+        "label": "Refresh interval (minutes)",
+        "min": 1,
+        "max": 120,
+        "step": 1,
+        "defaultValue": 5
+      },
+      {
+        "key": "barShows",
+        "type": "enum",
+        "label": "Count shown in the bar",
+        "options": ["Due", "Open", "Icon"],
+        "defaultValue": "Due",
+        "description": "Due: overdue and today. Open: every open task. Icon: no count."
+      }
+    ]
+  }
+}
