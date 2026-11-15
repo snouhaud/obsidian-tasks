@@ -76,6 +76,8 @@ class ParseTests(unittest.TestCase):
             self.assertIsNotNone(tasks.parse_task(line, self.cfg_gf), line)
         self.assertIsNone(tasks.parse_task("- [ ]#task no space", self.cfg_gf))
         self.assertIsNone(tasks.parse_task("Text [ ] #task", self.cfg_gf))
+        self.assertIsNone(tasks.parse_task("- [ ] ", self.cfg))
+        self.assertIsNone(tasks.parse_task("- [ ] #task 📅 2026-11-20", self.cfg_gf))
 
     def test_status_types(self):
         self.assertEqual(tasks.parse_task("- [x] a", self.cfg)["statusType"], "DONE")

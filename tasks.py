@@ -196,7 +196,9 @@ def parse_task(line, cfg, use_filter=True):
     if cfg["globalFilter"] and cfg["removeGlobalFilter"]:
         desc = re.sub(r"(?:^|\s)" + re.escape(cfg["globalFilter"]) + r"(?=\s|$)", " ", desc)
     desc = re.sub(r"\s+", " ", desc).strip()
-    tags = [t for t in TAG_RE.findall(body) if t != cfg["globalFilter"]][:20]
+    if not desc:
+        return None  # an empty checkbox, as Tasks also ignores
+    tags =[t for t in TAG_RE.findall(body) if t != cfg["globalFilter"]][:20]
     return {
         "status": symbol,
         "statusType": status_type(cfg, symbol),
