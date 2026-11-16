@@ -138,7 +138,9 @@ Item {
     if (!task || editProcess.running || typeof symbol !== "string" || symbol.length !== 1) return
     if (symbol === task.status) return
     notice = ""
-    editProcess.command = ["python3", "-I", helperPath, "set", vaultPath, task.file, String(task.line), task.raw, symbol]
+    // Task text goes over stdin, never argv (argv is readable in /proc).
+    editProcess.payload = JSON.stringify({ expected: task.raw })
+    editProcess.command = ["python3", "-I", helperPath, "set", vaultPath, task.file, String(task.line), symbol]
     editProcess.running = true
   }
 
@@ -146,7 +148,8 @@ Item {
     var t = String(text || "").trim()
     if (t === "" || editProcess.running) return false
     notice = ""
-    editProcess.command = ["python3", "-I", helperPath, "add", vaultPath, inboxNote, t.substring(0, 500)]
+    editProcess.payload = JSON.stringify({ text: t.substring(0, 500) })
+    editProcess.command = ["python3", "-I", helperPath, "add", vaultPath, inboxNote]
     editProcess.running = true
     return true
   }
@@ -347,9 +350,16 @@ Item {
 
   Process {
     id: editProcess
+    // One JSON line for the helper's stdin, written once it has started.
+    property string payload: ""
     running: false
     command: []
+    stdinEnabled: true
     stdout: StdioCollector { id: editOut; waitForEnd: true }
+    onStarted: {
+      write(payload + "\n")
+      payload = ""
+    }
     onExited: function(exitCode) {
       if (exitCode === 0) root.applyEdit(editOut.text)
       else { root.setError("helperFailed", "exit " + exitCode); root.refresh() }

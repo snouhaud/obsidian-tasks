@@ -27,6 +27,9 @@ cancelled dates.
 - Fast: no daemon, no index. A Python helper (standard library only) reads the
   notes when the popup opens and every few minutes, about 0.1 s for a vault
   of 1,500 notes.
+- Private: the helper is run with argv only, never a shell string, and task
+  text reaches it over stdin, never on its command line, so other local
+  accounts cannot read it in `/proc`.
 - Follows the Omarchy theme. English and French (Omarchy language, else the
   system locale).
 

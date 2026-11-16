@@ -5,12 +5,15 @@ Standard library only. Every command prints exactly one JSON line on stdout:
 {"ok": true, ...} or {"ok": false, "error": "<code>", "detail": "..."}.
 
     tasks.py scan   <vault> [--paths "A/, B.md"] [--no-global-filter] [--done]
-    tasks.py set    <vault> <file> <line> <expected-line> <status-symbol>
-    tasks.py add    <vault> <inbox-note> <text>
+    tasks.py set    <vault> <file> <line> <status-symbol>   stdin: {"expected": "<line>"}
+    tasks.py add    <vault> <inbox-note>                     stdin: {"text": "<text>"}
     tasks.py config <vault>
 
+Task text never travels in argv: `set` and `add` read it as one JSON line on
+stdin, so it does not show in /proc/<pid>/cmdline to other local accounts.
+
 Edits are conditional: `set` rewrites a line only if it still reads exactly
-like <expected-line>, so a change made meanwhile in Obsidian is never
+like "expected", so a change made meanwhile in Obsidian is never
 overwritten (the answer is then "stale" and the widget rescans). Files are
 replaced atomically and keep their line endings.
 """
@@ -19,6 +22,7 @@ import datetime as _dt
 import json
 import os
 import re
+import select
 import sys
 import tempfile
 
@@ -75,6 +79,30 @@ class Failure(Exception):
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+STDIN_TIMEOUT = 10
+
+
+def read_payload(*keys):
+    """One JSON object on stdin's first line; returns its string fields `keys`."""
+    ready, _, _ = select.select([sys.stdin], [], [], STDIN_TIMEOUT)
+    if not ready:
+        raise Failure("usage", "no input on stdin")
+    line = sys.stdin.readline(64 * 1024)
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        raise Failure("usage", "bad input on stdin")
+    if not isinstance(obj, dict):
+        raise Failure("usage", "bad input on stdin")
+    values = []
+    for key in keys:
+        value = obj.get(key)
+        if not isinstance(value, str):
+            raise Failure("usage", "missing " + key)
+        values.append(value)
+    return values
 
 
 def today():
@@ -572,14 +600,16 @@ def main(argv):
                 include_done = True
             i += 1
         return scan(vault, paths, use_filter, include_done)
-    if cmd == "set" and len(rest) == 4:
+    if cmd == "set" and len(rest) == 3:
         try:
             number = int(rest[1])
         except ValueError:
             raise Failure("usage")
-        return set_status(vault, rest[0], number, rest[2], rest[3])
-    if cmd == "add" and len(rest) == 2:
-        return add_task(vault, rest[0], rest[1])
+        expected, = read_payload("expected")
+        return set_status(vault, rest[0], number, expected, rest[2])
+    if cmd == "add" and len(rest) == 1:
+        text, = read_payload("text")
+        return add_task(vault, rest[0], text)
     if cmd == "notes":
         return list_notes(vault, "--no-global-filter" not in rest)
     if cmd == "config":

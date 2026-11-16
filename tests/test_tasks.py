@@ -152,10 +152,17 @@ class CommandTests(unittest.TestCase):
     def tearDown(self):
         self.v.close()
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, stdin=None):
         out = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HERE), "tasks.py"), *args],
+                             input=json.dumps(stdin) + "\n" if stdin is not None else "",
                              capture_output=True, text=True, env=dict(os.environ), check=True).stdout
         return json.loads(out)
+
+    def set_cli(self, vault, file, line, expected, symbol):
+        return self.run_cli("set", vault, file, line, symbol, stdin={"expected": expected})
+
+    def add_cli(self, vault, inbox, text):
+        return self.run_cli("add", vault, inbox, stdin={"text": text})
 
     def test_scan_paths_and_filter(self):
         self.v.write("Projets/A.md", "- [ ] #task one 📅 2026-11-14\n- [ ] plain\n- [x] #task done ✅ 2026-11-01\n")
@@ -172,34 +179,43 @@ class CommandTests(unittest.TestCase):
     def test_paths_cannot_escape(self):
         r = self.run_cli("scan", self.v.path, "--paths", "../")
         self.assertEqual(r["error"], "outsideVault")
-        r = self.run_cli("add", self.v.path, "../evil.md", "x")
+        r = self.add_cli(self.v.path, "../evil.md", "x")
         self.assertEqual(r["error"], "outsideVault")
 
     def test_set_and_stale(self):
         self.v.write("A.md", "# A\r\n- [ ] #task one\r\nend")
-        r = self.run_cli("set", self.v.path, "A.md", "2", "- [ ] #task one", "x")
+        r = self.set_cli(self.v.path, "A.md", "2", "- [ ] #task one", "x")
         self.assertTrue(r["ok"], r)
         self.assertEqual(self.v.read("A.md"), "# A\r\n- [x] #task one ✅ 2026-11-15\r\nend")
         # Same request again: the line has changed, nothing is written.
-        r = self.run_cli("set", self.v.path, "A.md", "2", "- [ ] #task one", "x")
+        r = self.set_cli(self.v.path, "A.md", "2", "- [ ] #task one", "x")
         self.assertEqual(r["error"], "stale")
         self.assertEqual(self.v.read("A.md"), "# A\r\n- [x] #task one ✅ 2026-11-15\r\nend")
 
     def test_recurring_not_completed(self):
         self.v.write("A.md", "- [ ] #task weekly 🔁 every week 📅 2026-11-15\n")
-        r = self.run_cli("set", self.v.path, "A.md", "1", "- [ ] #task weekly 🔁 every week 📅 2026-11-15", "x")
+        r = self.set_cli(self.v.path, "A.md", "1", "- [ ] #task weekly 🔁 every week 📅 2026-11-15", "x")
         self.assertEqual(r["error"], "recurring")
-        r = self.run_cli("set", self.v.path, "A.md", "1", "- [ ] #task weekly 🔁 every week 📅 2026-11-15", "/")
+        r = self.set_cli(self.v.path, "A.md", "1", "- [ ] #task weekly 🔁 every week 📅 2026-11-15", "/")
         self.assertTrue(r["ok"])
 
     def test_add_creates_and_appends(self):
-        r = self.run_cli("add", self.v.path, "Inbox", "first @demain")
+        r = self.add_cli(self.v.path, "Inbox", "first @demain")
         self.assertTrue(r["ok"], r)
         self.assertEqual(self.v.read("Inbox.md"), "- [ ] #task first 📅 2026-11-16\n")
         self.v.write("Inbox.md", "# Inbox\n- [ ] #task first")
-        r = self.run_cli("add", self.v.path, "Inbox.md", "second !")
+        r = self.add_cli(self.v.path, "Inbox.md", "second !")
         self.assertEqual(self.v.read("Inbox.md"), "# Inbox\n- [ ] #task first\n- [ ] #task second 🔽\n")
         self.assertEqual(r["line"], 3)
+
+    def test_task_text_is_not_accepted_in_argv(self):
+        # The old argv form must not work any more, so text cannot leak there.
+        r = self.run_cli("add", self.v.path, "Inbox.md", "secret")
+        self.assertEqual(r["error"], "usage")
+        r = self.run_cli("set", self.v.path, "A.md", "1", "- [ ] #task one", "x")
+        self.assertEqual(r["error"], "usage")
+        r = self.run_cli("add", self.v.path, "Inbox.md", stdin=["not", "an", "object"])
+        self.assertEqual(r["error"], "usage")
 
     def test_no_config_defaults(self):
         v = Vault(with_config=False)
@@ -208,7 +224,7 @@ class CommandTests(unittest.TestCase):
             r = self.run_cli("scan", v.path)
             self.assertEqual(len(r["tasks"]), 1)
             self.assertFalse(r["config"]["tasksPlugin"])
-            self.run_cli("add", v.path, "Inbox.md", "x")
+            self.add_cli(v.path, "Inbox.md", "x")
             self.assertEqual(v.read("Inbox.md"), "- [ ] x\n")
         finally:
             v.close()
@@ -272,6 +288,12 @@ class StaticTests(unittest.TestCase):
         self.assertNotIn('"sh"', src)
         self.assertNotIn('"bash"', src)
         self.assertNotIn("-c", [w.strip('"') for w in src.split()])
+
+    def test_task_text_goes_over_stdin(self):
+        src = self.qml("Service.qml")
+        self.assertNotIn("task.raw,", src)
+        self.assertNotIn("t.substring(0, 500)]", src)
+        self.assertIn("stdinEnabled: true", src)
 
 
 if __name__ == "__main__":
