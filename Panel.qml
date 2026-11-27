@@ -245,12 +245,13 @@ Panel {
     var lines = [head]
     for (var i = 0; i < Math.min(5, dueTasks.length); i++) lines.push("• " + shorten(dueTasks[i].description, 80))
     if (dueTasks.length > 5) lines.push("…")
-    // The bar centers tooltip text. Padding every line to the longest with
-    // trailing spaces (kept by Qt, and the bar font is monospace) makes the
-    // centered block read left-aligned.
+    // The bar centers tooltip text. Padding every line to the longest (the
+    // bar font is monospace) makes the centered block read left-aligned. Qt
+    // drops trailing spaces when it centers a line, so each line ends with
+    // an invisible word joiner (U+2060) that keeps the padding counted.
     var width = 0
     for (var j = 0; j < lines.length; j++) width = Math.max(width, lines[j].length)
-    for (var k = 0; k < lines.length; k++) lines[k] = lines[k] + " ".repeat(width - lines[k].length)
+    for (var k = 0; k < lines.length; k++) lines[k] = lines[k] + " ".repeat(width - lines[k].length) + "\u2060"
     return lines.join("\n")
   }
   readonly property bool hasProblem: svc.lastError !== ""
