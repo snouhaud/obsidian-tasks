@@ -233,6 +233,12 @@ def parse_task(line, cfg, use_filter=True):
     if not desc:
         return None  # an empty checkbox, as Tasks also ignores
     tags =[t for t in TAG_RE.findall(body) if t != cfg["globalFilter"]][:20]
+    # Tags are shown on the row's second line only, not in the text. A task
+    # made of tags alone keeps them, so it is not left blank.
+    bare = TAG_RE.sub(lambda m: m.group(0) if m.group(0) == cfg["globalFilter"] else " ", desc)
+    bare = re.sub(r"\s+", " ", bare).strip()
+    if bare:
+        desc = bare
     return {
         "status": symbol,
         "statusType": status_type(cfg, symbol),

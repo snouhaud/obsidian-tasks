@@ -89,6 +89,14 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(t["tags"], ["#projet/hd"])
         self.assertIn("<img", t["description"])  # displayed as plain text by the widget
 
+    def test_tags_only_on_second_line(self):
+        t = tasks.parse_task("- [ ] #task Appeler #client Paul #urgent 📅 2026-11-20", self.cfg_gf)
+        self.assertEqual(t["description"], "Appeler Paul")
+        self.assertEqual(t["tags"], ["#client", "#urgent"])
+        # Anchors and C# are not tags; a task of tags alone keeps them.
+        self.assertEqual(tasks.parse_task("- [ ] voir page#2 en C#", self.cfg)["description"], "voir page#2 en C#")
+        self.assertEqual(tasks.parse_task("- [ ] #idee", self.cfg)["description"], "#idee")
+
     def test_fences_and_frontmatter_skipped(self):
         text = "---\ntitle: - [ ] no\n---\n- [ ] yes\n```\n- [ ] no\n```\n- [ ] yes too\n"
         self.assertEqual([n for n, _ in tasks.task_lines(text)], [4, 8])
