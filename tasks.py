@@ -16,15 +16,21 @@ Edits are conditional: `set` rewrites a line only if it still reads exactly
 like "expected", so a change made meanwhile in Obsidian is never
 overwritten (the answer is then "stale" and the widget rescans). Files are
 replaced atomically and keep their line endings.
+
+Writes never go back through a pathname: the note's folder is opened once,
+one component at a time from the vault with O_NOFOLLOW, and the note is read,
+the temporary file created and the rename done relative to that folder's
+descriptor. A folder swapped for a symlink meanwhile cannot redirect them.
 """
 
 import datetime as _dt
 import json
 import os
 import re
+import secrets
 import select
+import stat
 import sys
-import tempfile
 
 MAX_FILES = 20000
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -430,23 +436,91 @@ def with_status(line, cfg, new_symbol):
     return prefix + new_symbol + close + body
 
 
-def atomic_write(path, data):
-    d = os.path.dirname(path)
-    st = None
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def note_parts(rel):
+    """The components of a note path relative to the vault, or a Failure."""
+    rel = (rel or "").strip().lstrip("/")
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if not parts or ".." in parts:
+        raise Failure("outsideVault", rel)
+    return parts
+
+
+def open_note_dir(vault, parts, create=False):
+    """A descriptor on the folder holding the note, walked from the vault one
+    component at a time without following symlinks. Missing folders are
+    created when `create` is set."""
+    fd = os.open(vault, DIR_FLAGS)
     try:
-        st = os.stat(path)
+        for name in parts[:-1]:
+            if create:
+                try:
+                    os.mkdir(name, 0o777, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            try:
+                nxt = os.open(name, DIR_FLAGS, dir_fd=fd)
+            except OSError:
+                # Missing, or ELOOP / ENOTDIR: a symlink or a file where a
+                # folder should be. Never followed.
+                raise Failure("noFile", "/".join(parts))
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_note(dir_fd, name, rel, missing_ok=False):
+    """(text, mode) of the regular file `name` in `dir_fd`; (None, None) when
+    it does not exist and `missing_ok`. Symlinks are refused."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=dir_fd)
+    except FileNotFoundError:
+        if missing_ok:
+            return None, None
+        raise Failure("noFile", rel)
     except OSError:
-        pass
-    fd, tmp = tempfile.mkstemp(prefix=".tasks-", suffix=".tmp", dir=d)
+        raise Failure("noFile", rel)
+    with os.fdopen(fd, "r", encoding="utf-8", newline="") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise Failure("noFile", rel)
+        if st.st_size > MAX_FILE_BYTES:
+            raise Failure("noFile", rel)
+        return fh.read(), st.st_mode & 0o7777
+
+
+def atomic_write(dir_fd, name, data, mode=None):
+    """Replace `name` in `dir_fd` with `data` through a temporary file in the
+    same folder. `mode` is the replaced file's, or None for a new note."""
+    for _ in range(10):
+        tmp = ".tasks-" + secrets.token_hex(8) + ".tmp"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=dir_fd)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise Failure("io", "no temporary file")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(data)
-        if st is not None:
-            os.chmod(tmp, st.st_mode & 0o7777)
-        os.replace(tmp, path)
+            fh.flush()
+            if mode is None:
+                umask = os.umask(0)
+                os.umask(umask)
+                mode = 0o666 & ~umask
+            os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
         try:
-            os.unlink(tmp)
+            os.unlink(tmp, dir_fd=dir_fd)
         except OSError:
             pass
         raise
@@ -456,11 +530,18 @@ def set_status(vault, rel, number, expected, new_symbol):
     if len(new_symbol) != 1 or new_symbol in "\r\n]":
         raise Failure("badStatus", new_symbol)
     cfg = read_config(vault)
-    full = inside(vault, rel)
-    if not full.endswith(".md") or not os.path.isfile(full):
+    parts = note_parts(rel)
+    if not parts[-1].endswith(".md"):
         raise Failure("noFile", rel)
-    with open(full, encoding="utf-8", newline="") as fh:
-        text = fh.read()
+    dir_fd = open_note_dir(vault, parts)
+    try:
+        return _set_status(dir_fd, parts[-1], rel, number, expected, new_symbol, cfg)
+    finally:
+        os.close(dir_fd)
+
+
+def _set_status(dir_fd, name, rel, number, expected, new_symbol, cfg):
+    text, mode = read_note(dir_fd, name, rel)
     lines = text.splitlines(keepends=True)
     idx = number - 1
     if idx < 0 or idx >= len(lines):
@@ -477,7 +558,7 @@ def set_status(vault, rel, number, expected, new_symbol):
         raise Failure("recurring")
     updated = with_status(body, cfg, new_symbol)
     lines[idx] = updated + ending
-    atomic_write(full, "".join(lines))
+    atomic_write(dir_fd, name, "".join(lines), mode)
     return {"ok": True, "file": rel, "line": number, "raw": updated}
 
 
@@ -558,22 +639,20 @@ def add_task(vault, inbox, text):
     rel = (inbox or "Inbox.md").strip()
     if not rel.endswith(".md"):
         rel += ".md"
-    full = inside(vault, rel)
+    parts = note_parts(rel)
     line = build_task(text, cfg)
-    existing = ""
-    if os.path.exists(full):
-        if not os.path.isfile(full):
-            raise Failure("noFile", rel)
-        with open(full, encoding="utf-8", newline="") as fh:
-            existing = fh.read()
-    else:
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-    ending = "\r\n" if "\r\n" in existing else "\n"
-    if existing and not existing.endswith(("\n", "\r")):
-        existing += ending
-    number = len(existing.splitlines()) + 1
-    atomic_write(full, existing + line + ending)
-    return {"ok": True, "file": os.path.relpath(full, vault), "line": number, "raw": line}
+    dir_fd = open_note_dir(vault, parts, create=True)
+    try:
+        existing, mode = read_note(dir_fd, parts[-1], rel, missing_ok=True)
+        existing = existing or ""
+        ending = "\r\n" if "\r\n" in existing else "\n"
+        if existing and not existing.endswith(("\n", "\r")):
+            existing += ending
+        number = len(existing.splitlines()) + 1
+        atomic_write(dir_fd, parts[-1], existing + line + ending, mode)
+    finally:
+        os.close(dir_fd)
+    return {"ok": True, "file": "/".join(parts), "line": number, "raw": line}
 
 
 # ------------------------------------------------------------------ main

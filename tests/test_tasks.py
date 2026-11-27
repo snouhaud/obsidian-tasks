@@ -248,6 +248,74 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.run_cli("scan", "/nonexistent/vault")["error"], "noVault")
 
 
+class SymlinkTests(unittest.TestCase):
+    """Writes must stay in the vault even if a folder is swapped for a symlink."""
+
+    def setUp(self):
+        self.v = Vault()
+        self.outside = os.path.realpath(tempfile.mkdtemp(prefix="private-"))
+        with open(os.path.join(self.outside, "Inbox.md"), "w") as fh:
+            fh.write("secret\n")
+
+    def tearDown(self):
+        self.v.close()
+        shutil.rmtree(self.outside)
+
+    def outside_text(self):
+        with open(os.path.join(self.outside, "Inbox.md")) as fh:
+            return fh.read()
+
+    def test_symlinked_folder_refused(self):
+        os.symlink(self.outside, os.path.join(self.v.path, "Shared"))
+        with self.assertRaises(tasks.Failure) as cm:
+            tasks.add_task(self.v.path, "Shared/Inbox.md", "x")
+        self.assertEqual(cm.exception.code, "noFile")
+        with self.assertRaises(tasks.Failure):
+            tasks.set_status(self.v.path, "Shared/Inbox.md", 1, "secret", "x")
+        self.assertEqual(self.outside_text(), "secret\n")
+
+    def test_symlinked_note_refused(self):
+        os.symlink(os.path.join(self.outside, "Inbox.md"), os.path.join(self.v.path, "Inbox.md"))
+        with self.assertRaises(tasks.Failure):
+            tasks.add_task(self.v.path, "Inbox.md", "x")
+        self.assertEqual(self.outside_text(), "secret\n")
+        self.assertTrue(os.path.islink(os.path.join(self.v.path, "Inbox.md")))
+
+    def test_swap_after_open_does_not_redirect(self):
+        # The race from the review: the folder is replaced by a symlink after
+        # the helper has opened it. The write follows the opened folder.
+        self.v.write("Shared/Inbox.md", "- [ ] #task one\n")
+        shared = os.path.join(self.v.path, "Shared")
+        dir_fd = tasks.open_note_dir(self.v.path, ["Shared", "Inbox.md"])
+        try:
+            text, mode = tasks.read_note(dir_fd, "Inbox.md", "Shared/Inbox.md")
+            os.rename(shared, shared + ".moved")
+            os.symlink(self.outside, shared)
+            tasks.atomic_write(dir_fd, "Inbox.md", text + "- [ ] #task two\n", mode)
+        finally:
+            os.close(dir_fd)
+        self.assertEqual(self.outside_text(), "secret\n")
+        with open(os.path.join(shared + ".moved", "Inbox.md")) as fh:
+            self.assertEqual(fh.read(), "- [ ] #task one\n- [ ] #task two\n")
+
+    def test_dotdot_refused(self):
+        for rel in ("../x.md", "A/../../x.md", "A/../x.md"):
+            with self.assertRaises(tasks.Failure) as cm:
+                tasks.add_task(self.v.path, rel, "x")
+            self.assertEqual(cm.exception.code, "outsideVault")
+
+    def test_mode_kept_and_no_leftover(self):
+        self.v.write("A/B/Inbox.md", "- [ ] #task one\n")
+        path = os.path.join(self.v.path, "A/B/Inbox.md")
+        os.chmod(path, 0o640)
+        tasks.add_task(self.v.path, "A/B/Inbox.md", "two")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+        tasks.add_task(self.v.path, "New/Deep/Inbox.md", "three")
+        self.assertTrue(os.path.isfile(os.path.join(self.v.path, "New/Deep/Inbox.md")))
+        leftovers = [f for _, _, fs in os.walk(self.v.path) for f in fs if f.startswith(".tasks-")]
+        self.assertEqual(leftovers, [])
+
+
 class StaticTests(unittest.TestCase):
     """Catalogs and QML rules that a broken edit would silently violate."""
 

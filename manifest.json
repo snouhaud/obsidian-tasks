@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.snouhaud.tasks",
   "name": "Obsidian Tasks",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Stéphane Nouhaud (snouhaud)",
   "license": "MIT",
   "description": "Your Obsidian tasks in the bar: see what is due, change a task's status and add new ones without opening Obsidian. Follows the Tasks plugin's emoji format.",
