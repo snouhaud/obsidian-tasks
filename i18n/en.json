@@ -74,6 +74,5 @@
   "settings.saveFailed": "Setting not saved: %1",
   "settings.savedIn": "Saved in ~/.config/omarchy/shell.json.",
   "settings.barTask": "Due task",
-  "settings.barLength": "Text length in the bar",
-  "settings.chars": "%1 chars"
+  "settings.barLength": "Text length in the bar"
 }

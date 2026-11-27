@@ -81,7 +81,7 @@ save), or with `omarchy bar set io.github.snouhaud.tasks <key> <value>`:
 | `useGlobalFilter` | `true`       | Only lines carrying the Tasks global filter (e.g. `#task`), if one is set |
 | `refreshMinutes`  | `5`          | How often the bar count is refreshed                                   |
 | `barShows`        | `"Task"`     | `Task` (the most urgent due task, then `+N`), `Due` (count overdue + today), `Open` (count all open tasks) or `Icon` |
-| `barTextLength`   | `30`         | Longest task text in the bar, in characters (10 to 120)                |
+| `barTextLength`   | `30`         | Longest task text in the bar, in characters (4 to 120)                  |
 
 ```json
 { "id": "io.github.snouhaud.tasks", "paths": "Work/, Inbox.md", "inboxNote": "Inbox.md" }

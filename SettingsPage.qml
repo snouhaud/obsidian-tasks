@@ -283,16 +283,15 @@ FocusScope {
       font.family: page.fontFamily
       font.pixelSize: Style.font.caption
     }
-    ButtonGroup {
+    NumberField {
+      // Typed in, or stepped with the arrows: 4 to 120 characters.
       visible: String(svc.setting("barShows", "Task")) === "Task"
-      focusable: true
       foreground: page.foreground
       fontFamily: page.fontFamily
-      options: [20, 30, 45, 60].map(function(n) {
-        return { value: String(n), label: strings.t("settings.chars").arg(Commons.I18n.formatNumber(n)) }
-      })
-      value: String(svc.intSetting("barTextLength", 30, 10, 120))
-      onChanged: function(v) { svc.saveSetting("barTextLength", parseInt(v, 10)) }
+      from: 4
+      to: 120
+      value: svc.intSetting("barTextLength", 30, 4, 120)
+      onModified: function(v) { svc.saveSetting("barTextLength", v) }
     }
 
     Text {

@@ -74,6 +74,5 @@
   "settings.saveFailed": "Réglage non enregistré : %1",
   "settings.savedIn": "Enregistré dans ~/.config/omarchy/shell.json.",
   "settings.barTask": "Tâche due",
-  "settings.barLength": "Longueur du texte dans la barre",
-  "settings.chars": "%1 car."
+  "settings.barLength": "Longueur du texte dans la barre"
 }
