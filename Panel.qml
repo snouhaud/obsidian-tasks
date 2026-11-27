@@ -39,7 +39,7 @@ Panel {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property string barShows: String(svc.setting("barShows", "Task"))
-  readonly property int barTextLength: svc.intSetting("barTextLength", 30, 10, 120)
+  readonly property int barTextLength: svc.intSetting("barTextLength", 30, 4, 120)
 
   // Nerd Font (Material Design) glyphs.
   readonly property string glyphList: String.fromCodePoint(0xF0756)       // format-list-checks
@@ -245,6 +245,12 @@ Panel {
     var lines = [head]
     for (var i = 0; i < Math.min(5, dueTasks.length); i++) lines.push("• " + shorten(dueTasks[i].description, 80))
     if (dueTasks.length > 5) lines.push("…")
+    // The bar centers tooltip text. Padding every line to the longest with
+    // trailing spaces (kept by Qt, and the bar font is monospace) makes the
+    // centered block read left-aligned.
+    var width = 0
+    for (var j = 0; j < lines.length; j++) width = Math.max(width, lines[j].length)
+    for (var k = 0; k < lines.length; k++) lines[k] = lines[k] + " ".repeat(width - lines[k].length)
     return lines.join("\n")
   }
   readonly property bool hasProblem: svc.lastError !== ""
